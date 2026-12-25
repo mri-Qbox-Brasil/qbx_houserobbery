@@ -17,19 +17,36 @@ local function dropFingerprint()
     end
 end
 
+---@param point CPoint Loot point or loot pickup point
+local function hidePrompt(point)
+    if not point.prompt then return end
+
+    local _, text = lib.isTextUIOpen()
+    if text == point.prompt then lib.hideTextUI() end
+    point.prompt = nil
+end
+
+---@param point CPoint
+local function removePoint(point)
+    hidePrompt(point)
+    point.nearby = function() end -- ox_lib still calls it for up to 300 ms, before 3.30 without checking for nil
+    point:remove()
+end
+
 -- Handle pickup of objects in an IPL. These are props that are part of the IPL
 -- currentDistance is used because
 ---@param pickup CPoint Loot pickup point
 local function handleHousePickup(pickup)
     local pickupId = pickup.housePickup
     if pickup.currentDistance < 0.8 and not sharedConfig.houses[house].pickups[pickupId].isOpened then
-        if config.showPrompts then
-            local rewardLabel = ITEMS[sharedConfig.houses[house].pickups[pickupId].reward]['label']
-            local label = locale('text.pickup', rewardLabel)
+        if config.showPrompts ~= false and LocalPlayer.state.houseRobbery then
+            local reward = sharedConfig.houses[house].pickups[pickupId].reward
+            local label = locale('text.pickup', ITEMS[reward] and ITEMS[reward].label or reward)
             if config.useDrawText then
                 qbx.drawText3d({ text = label, coords = sharedConfig.houses[house].pickups[pickupId].coords })
             elseif not lib.isTextUIOpen() then
                 lib.showTextUI(label, { position = 'left-center' })
+                pickup.prompt = label
             end
         end
         if IsControlJustReleased(0, 38) then
@@ -57,24 +74,29 @@ local function handleHousePickup(pickup)
             end
         end
     elseif sharedConfig.houses[house].pickups[pickupId].isOpened then
+        hidePrompt(pickup)
         local pickupProp = sharedConfig.houses[house].pickups[pickupId]
         local entity = GetClosestObjectOfType(pickup.coords.x, pickup.coords.y, pickup.coords.z, 3.0, joaat(pickupProp.prop), false, false, false)
         if DoesEntityExist(entity) then
             SetEntityVisible(entity, false, false)
         end
+    else
+        hidePrompt(pickup)
     end
 end
 
 -- Function for handling loot pickup and display inside interiors.
----@param lootId number Index number for loot point
-local function handleHouseLoot(lootId)
+---@param point CPoint Loot point
+local function handleHouseLoot(point)
+    local lootId = point.houseLoot
     if not sharedConfig.houses[house].opened then return end
     if not sharedConfig.houses[house].loot[lootId].isOpened then
         local label = locale('text.search')
         if config.useDrawText then
             qbx.drawText3d({ text = label, coords = sharedConfig.houses[house].loot[lootId].coords })
         elseif not lib.isTextUIOpen() then
-            lib.showTextUI(locale('text.search'), { position = 'left-center' })
+            lib.showTextUI(label, { position = 'left-center' })
+            point.prompt = label
         end
         if IsControlJustReleased(0, 38) then
             dropFingerprint()
@@ -100,11 +122,22 @@ local function handleHouseLoot(lootId)
                 TriggerServerEvent('qbx_houserobbery:server:lootCancelled', house, lootId)
             end
         end
+    else
+        hidePrompt(point)
     end
+end
+
+-- Removes loot from interiors on exit and unload
+local function removeLoot()
+    for _, v in pairs(houseLoot) do
+        removePoint(v)
+    end
+    houseLoot = {}
 end
 
 -- Setup loot on entrance since we reuse ipl interiors
 local function setupLoot()
+    removeLoot()
     for k, v in pairs(sharedConfig.houses[house].loot) do
         local point = lib.points.new({
             coords = v.coords.xyz,
@@ -116,7 +149,7 @@ local function setupLoot()
         end
 
         function point:nearby()
-            handleHouseLoot(self.houseLoot)
+            handleHouseLoot(self)
         end
 
         houseLoot[#houseLoot + 1] = point
@@ -128,20 +161,13 @@ local function setupLoot()
             housePickup = k
         })
         function point:onExit()
-            lib.hideTextUI()
+            hidePrompt(self)
         end
 
         function point:nearby()
             handleHousePickup(self)
         end
         houseLoot[#houseLoot + 1] = point
-    end
-end
-
--- Removes loot from interiors on exit and unload
-local function removeLoot()
-    for _, v in pairs(houseLoot) do
-        v:remove()
     end
 end
 
@@ -162,6 +188,7 @@ local function handleHouseEntrance(houseId)
         qbx.drawText3d({ text = displayMessage, coords = houseId.coords })
     elseif not lib.isTextUIOpen() then
         lib.showTextUI(displayMessage, { position = 'left-center' })
+        houseId.prompt = displayMessage
     end
 end
 
@@ -255,12 +282,12 @@ end)
 -- Remove all points created by script to prevent duplicate points
 RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
     for _, v in pairs(lib.points.getAllPoints()) do
-        v:remove()
+        removePoint(v)
     end
 end)
 
 AddEventHandler('onResourceStart', function(resource)
-    if GetCurrentResourceName() ~= resource then return end
+    if GetCurrentResourceName() ~= resource or not LocalPlayer.state.isLoggedIn then return end
 
     setupHouses()
 end)
