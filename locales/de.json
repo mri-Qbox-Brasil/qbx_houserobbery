@@ -3,14 +3,14 @@
         "enter_house": "[E] - Haus betreten",
         "enter_requirements": "Dietrich | Schraubendreher-Set",
         "leave_house": "[E] - Haus verlassen",
-        "search": "[E] - Dursuchen",
-        "pickup": "[E] - Aufheben %s"
+        "search": "[E] - Durchsuchen",
+        "pickup": "[E] - %s mitnehmen"
     },
     "notify": {
-        "no_police": "Nicht genug Polizisten (%s Required)",
+        "no_police": "Nicht genug Polizisten (%s benötigt)",
         "fail_skillcheck": "Skillcheck fehlgeschlagen",
         "success_skillcheck": "Skillcheck erfolgreich",
         "busy": "Es ist bereits jemand drin",
-        "police_alert": "Verdächtige aktivität nahe Privateigentum"
+        "police_alert": "Verdächtige Aktivität nahe Privateigentum"
     }
 }
