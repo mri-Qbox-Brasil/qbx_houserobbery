@@ -130,6 +130,17 @@ local function finishSearch(source, houseIndex, pointIndex, sessions, owners)
     return player, house, point
 end
 
+---@param source number
+---@param item string
+---@param amount integer
+---@param bucket integer Routing bucket of the house, so a drop is visible inside
+local function giveReward(source, item, amount, bucket)
+    local success, reason = exports.ox_inventory:AddItem(source, item, amount)
+    if success or reason ~= 'inventory_full' then return end
+
+    exports.ox_inventory:CustomDrop('Loot', {{item, amount}}, GetEntityCoords(GetPlayerPed(source)), nil, nil, bucket)
+end
+
 -- Returns closes house index number from sharedConfig table
 ---@param coords vector3 Point to check for closest house point
 ---@return integer
@@ -210,10 +221,11 @@ end
 
 -- Alert police to house robbery in progress
 ---@param text string Text to send
----@param interiorId number Interior index number to fetch timeout from config
-local function policeAlert(text, interiorId)
-    SetTimeout(sharedConfig.interiors[interiorId].callCopsTimeout, function()
-        TriggerEvent('police:server:policeAlert', text)
+---@param playerSource number Player server Id
+---@param house table House from sharedConfig
+local function policeAlert(text, playerSource, house)
+    SetTimeout(sharedConfig.interiors[house.interior].callCopsTimeout, function()
+        TriggerEvent('police:server:policeAlert', text, nil, playerSource, house.coords)
     end)
 end
 
@@ -236,8 +248,8 @@ AddEventHandler('lockpicks:UseLockpick', function(playerSource, isAdvanced)
     if amount < config.minimumPolice then
         if config.notEnoughCopsNotify then
             exports.qbx_core:Notify(playerSource, locale('notify.no_police', config.minimumPolice), 'error')
-            return
         end
+        return
     end
 
     local result = lib.callback.await('qbx_houserobbery:client:checkTime', playerSource)
@@ -247,11 +259,16 @@ AddEventHandler('lockpicks:UseLockpick', function(playerSource, isAdvanced)
     local skillcheck = lib.callback.await('qbx_houserobbery:client:startSkillcheck', playerSource, sharedConfig.interiors[house.interior].skillcheck)
 
     if skillcheck then
-        sharedConfig.houses[closestHouseIndex].opened = true
+        if house.opened then
+            exports.qbx_core:Notify(playerSource, locale('notify.busy'), 'error')
+            return
+        end
+
+        house.opened = true
         exports.qbx_core:Notify(playerSource, locale('notify.success_skillcheck'), 'success')
         TriggerClientEvent('qbx_houserobbery:client:syncconfig', -1, sharedConfig.houses[closestHouseIndex], closestHouseIndex)
         enterHouse(playerSource, sharedConfig.interiors[house.interior].exit, house.routingbucket, closestHouseIndex)
-        policeAlert(locale('notify.police_alert'), house.interior)
+        policeAlert(locale('notify.police_alert'), playerSource, house)
     else
         exports.qbx_core:Notify(playerSource, locale('notify.fail_skillcheck'), 'error')
     end
@@ -314,7 +331,7 @@ RegisterNetEvent('qbx_houserobbery:server:lootFinished', function(houseIndex, lo
     if not reward then return end
 
     for i = 1, math.random(reward.togive.min, reward.togive.max) do
-        player.Functions.AddItem(reward.items[i], math.random(reward.toget.min, reward.toget.max))
+        giveReward(source, reward.items[i], math.random(reward.toget.min, reward.toget.max), house.routingbucket)
     end
     TriggerClientEvent('qbx_houserobbery:client:syncconfig', -1, house, houseIndex)
 end)
@@ -345,7 +362,7 @@ RegisterNetEvent('qbx_houserobbery:server:pickupFinished', function(houseIndex, 
     local player, house, pickup = finishSearch(source, houseIndex, pickupIndex, startedPickup, pickupOwners)
     if not player then return end
 
-    player.Functions.AddItem(pickup.reward, 1)
+    giveReward(source, pickup.reward, 1, house.routingbucket)
     TriggerClientEvent('qbx_houserobbery:client:syncconfig', -1, house, houseIndex)
 end)
 
@@ -365,7 +382,38 @@ AddEventHandler('playerDropped', function()
 end)
 
 AddEventHandler('QBCore:Server:OnPlayerUnload', function(source)
+    if Player(source).state.houseRobbery then exports.qbx_core:SetPlayerBucket(source, 0) end
     Player(source).state:set('houseRobbery', nil, true)
+end)
+
+RegisterNetEvent('QBCore:Server:OnPlayerLoaded', function()
+    local src = source --[[@as number]]
+    local player = exports.qbx_core:GetPlayer(src)
+    local house = player and sharedConfig.houses[GetResourceKvpInt(player.PlayerData.citizenid)]
+    if not house or Player(src).state.houseRobbery then return end
+
+    DeleteResourceKvp(player.PlayerData.citizenid)
+    -- The spawn menu moves the player after this event
+    Wait(5000)
+    player = exports.qbx_core:GetPlayer(src)
+    -- Homes of qbx_properties can have the same rooms
+    if not player or player.PlayerData.metadata.currentPropertyId or Player(src).state.houseRobbery then return end
+    if #(GetEntityCoords(GetPlayerPed(src)) - sharedConfig.interiors[house.interior].exit.xyz) < 50 then leaveHouse(src, house.coords) end
+end)
+
+AddEventHandler('qbx_medical:server:playerRespawned', function(source)
+    local house = sharedConfig.houses[Player(source).state.houseRobbery]
+    if not house then return end
+
+    -- The hospital moves the player after this event, or not at all if every bed is taken
+    Wait(5000)
+    local player = exports.qbx_core:GetPlayer(source)
+    if not player or GetPlayerRoutingBucket(source) ~= house.routingbucket then return end
+    if #(GetEntityCoords(GetPlayerPed(source)) - sharedConfig.interiors[house.interior].exit.xyz) < 50 then return end
+
+    Player(source).state:set('houseRobbery', nil, true)
+    exports.qbx_core:SetPlayerBucket(source, 0)
+    DeleteResourceKvp(player.PlayerData.citizenid)
 end)
 
 -- Startup thread to shuffle loot for all houses in configuration and sync configuration to clients
