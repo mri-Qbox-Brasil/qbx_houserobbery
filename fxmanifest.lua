@@ -3,7 +3,7 @@ game 'gta5'
 
 description 'qbx_houserobbery'
 repository 'https://github.com/Qbox-project/qbx_houserobbery'
-version '1.0.1'
+version '1.0.2'
 
 ox_lib 'locale'
 
